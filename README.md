@@ -1,0 +1,1 @@
+This is a Rust port of SCB Mode [C implementation](https://github.com/fbanfi90/scb).
