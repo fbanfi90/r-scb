@@ -112,6 +112,9 @@ pub fn encrypt(
     if input.len() < 16 {
         return Err("Input must be at least 16 bytes");
     }
+    if max_count + max_hash > 16 {
+        return Err("max_count + max_hash must be <= 16");
+    }
     let mut mem: HashMap<usize, usize> = HashMap::new();
     let l = (input.len() + 15) / 16;
     let mut output = vec![0u8; input.len()];
@@ -175,6 +178,9 @@ pub fn decrypt(
     }
     if input.len() < 16 {
         return Err("Input must be at least 16 bytes");
+    }
+    if max_count + max_hash > 16 {
+        return Err("max_count + max_hash must be <= 16");
     }
     let mut mem: HashMap<usize, [u8; 16]> = HashMap::new();
     let l = (input.len() + 15) / 16;
@@ -244,12 +250,76 @@ pub fn block_diff(ptx: &[u8], dec: &[u8], len: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rand::Rng;
+
     #[test]
-    fn test_block_xor() {
-        let a = [1u8; 16];
-        let b = [2u8; 16];
-        let mut out = [0u8; 16];
-        block_xor(&a, &b, &mut out);
-        assert_eq!(out, [3u8; 16]);
+    fn test_invalid_parameters() {
+        let mut rng = rand::thread_rng();
+        let key: [u8; 16] = rng.gen();
+        let plaintext: Vec<u8> = (0..32).map(|_| rng.gen()).collect();
+        let max_count = 10;
+        let max_hash = 10;
+        let result = encrypt(&key, &plaintext, max_count, max_hash);
+        assert!(result.is_err(), "Encryption should fail when max_count + max_hash > 16");
+    }
+
+    #[test]
+    fn test_encrypt_decrypt_roundtrip() {
+        let mut rng = rand::thread_rng();
+        let key: [u8; 16] = rng.gen();
+        let plaintext: Vec<u8> = (0..1024).map(|_| rng.gen()).collect();
+        let max_count = 4;
+        let max_hash = 4;
+        let ciphertext = encrypt(&key, &plaintext, max_count, max_hash).expect("encryption failed");
+        let decrypted = decrypt(&key, &ciphertext, max_count, max_hash).expect("decryption failed");
+        assert_eq!(plaintext, decrypted);
+    }
+
+    #[test]
+    fn test_all_same_byte_no_repeats() {
+        let mut rng = rand::thread_rng();
+        let key: [u8; 16] = rng.gen();
+        let byte = rng.gen::<u8>();
+        let plaintext = vec![byte; 1024];
+        let max_count = 8;
+        let max_hash = 8;
+        let ciphertext = encrypt(&key, &plaintext, max_count, max_hash).expect("encryption failed");
+        let mut seen = std::collections::HashSet::new();
+        for block in ciphertext.chunks(16) {
+            seen.insert(block);
+        }
+        assert_eq!(seen.len(), ciphertext.len() / 16, "Repeated ciphertext blocks detected");
+    }
+
+    #[test]
+    fn test_max_count_overflow_repeats() {
+        let mut rng = rand::thread_rng();
+        let key: [u8; 16] = rng.gen();
+        let byte = rng.gen::<u8>();
+        let max_count = 1;
+        let max_hash = 8;
+        let num_blocks = 512;
+        let plaintext = vec![byte; 16 * num_blocks];
+        let ciphertext = encrypt(&key, &plaintext, max_count, max_hash).expect("encryption failed");
+        let blocks: Vec<&[u8]> = ciphertext.chunks(16).collect();
+        let period = 256;
+        for i in 1..period {
+            assert_eq!(blocks[i], blocks[i + period], "Expected periodic repeats every 4096 bytes (period = 256 blocks) starting from block 1");
+        }
+    }
+
+    #[test]
+    fn test_random_plaintext_statistical() {
+        let mut rng = rand::thread_rng();
+        let key: [u8; 16] = rng.gen();
+        let plaintext: Vec<u8> = (0..1024).map(|_| rng.gen()).collect();
+        let max_count = 8;
+        let max_hash = 8;
+        let ciphertext = encrypt(&key, &plaintext, max_count, max_hash).expect("encryption failed");
+        let mut seen = std::collections::HashSet::new();
+        for block in ciphertext.chunks(16) {
+            seen.insert(block);
+        }
+        assert_eq!(seen.len(), ciphertext.len() / 16, "Repeated ciphertext blocks detected for random plaintext");
     }
 }
