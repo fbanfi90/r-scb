@@ -1,1 +1,8 @@
+# Build output
 /target/
+
+# cargo-fuzz output (see README, "Fuzzing")
+/fuzz/target/
+/fuzz/corpus/
+/fuzz/artifacts/
+/fuzz/coverage/
