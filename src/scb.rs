@@ -603,13 +603,17 @@ mod tests {
     }
 
     /// A stable-Rust stand-in for the fuzz target: random inputs built to hit
-    /// repeats, hash collisions and blocks close to the key. The oracle must
-    /// predict the actual roundtrip outcome exactly, in both directions.
+    /// repeats, hash collisions and blocks close to the key.
+    ///
+    /// When the oracle says lossless, the roundtrip must be exact (the
+    /// guaranteed direction, the same check as the fuzz target). When it
+    /// says lossy, the roundtrip must actually fail in nearly every case, so
+    /// an oracle that always answers "lossy" can't pass.
     #[test]
     fn test_oracle_predicts_roundtrip() {
         use rand::{rngs::StdRng, SeedableRng};
         let mut rng = StdRng::seed_from_u64(0x5cb);
-        let (mut lossless, mut lossy) = (0, 0);
+        let (mut lossless, mut lossy, mut lucky) = (0, 0, 0);
         for _ in 0..20_000 {
             let key: [u8; 16] = rng.gen();
             let mc = rng.gen_range(0..=MAX_PARAM);
@@ -629,10 +633,57 @@ mod tests {
             let enc = encrypt(&key, &input, mc, mh).unwrap();
             let actual = decrypt(&key, &enc, mc, mh).unwrap() == input;
             let predicted = crate::oracle::roundtrip_is_lossless(&key, &input, mc, mh).unwrap();
-            assert_eq!(actual, predicted, "mc={mc} mh={mh} key={key:02x?} input={input:02x?}");
-            if actual { lossless += 1 } else { lossy += 1 }
+            if predicted {
+                assert!(actual, "predicted lossless: mc={mc} mh={mh} key={key:02x?} input={input:02x?}");
+                lossless += 1;
+            } else {
+                lossy += 1;
+                if actual {
+                    lucky += 1;
+                }
+            }
         }
-        // Make sure both outcomes were exercised.
+        // Both predictions were exercised, and "lossy" was (nearly) always right.
         assert!(lossless > 1000 && lossy > 1000, "lossless={lossless} lossy={lossy}");
+        assert!(lucky * 1000 <= lossy, "lossy predictions that still roundtripped: {lucky} of {lossy}");
+    }
+
+    /// Second crash found by `cargo fuzz run roundtrip` (fuzz input layout:
+    /// `[max_count, max_hash, key, plaintext]`). The oracle used to claim it
+    /// predicted the roundtrip exactly. Here it says "lossy" and is wrong, by
+    /// a coincidence the fuzzer built on purpose:
+    ///
+    /// - `max_hash = 0`, so every block shares the same (empty) hash, and
+    ///   the stealing block counts as a repeat of block 0 (failure mode 1).
+    /// - The stealing block is exactly equal to the key. As a repeat with
+    ///   counter 0 it is encrypted as the marker `key ^ 0`, which is the key.
+    /// - The decryptor sees it before block 0, finds nothing to refer back
+    ///   to, takes it as a new block and outputs the key: by chance, right.
+    ///
+    /// The stealing block contains 15 bytes of AES output, so matching the
+    /// key needed AES inverted. libFuzzer found that by watching the harness
+    /// compare decrypted bytes against the input. This is why the oracle
+    /// only guarantees the "lossless" direction.
+    #[test]
+    fn test_fuzz_crash_lossy_prediction_can_still_roundtrip() {
+        let data: [u8; 35] = [
+            8, 255, 255, 0, 10, 0, 0, 1, 0, 255, 255, 255, 255, 255, 255, 255, 255, 148, 238, 163, 29, 114,
+            244, 140, 226, 173, 173, 199, 239, 6, 51, 21, 11, 130, 255,
+        ];
+        let (max_count, max_hash) = ((data[0] % 17) as usize, (data[1] % 17) as usize);
+        assert_eq!((max_count, max_hash), (8, 0));
+        let key: [u8; 16] = data[2..18].try_into().unwrap();
+        let input = &data[18..];
+
+        let enc = encrypt(&key, input, max_count, max_hash).unwrap();
+        assert_eq!(decrypt(&key, &enc, max_count, max_hash).unwrap(), input);
+        assert_eq!(crate::oracle::roundtrip_is_lossless(&key, input, max_count, max_hash), Some(false));
+
+        // The stealing block (input tail + tail of block 0's ciphertext) is the key.
+        let block0_ctx = encrypt(&key, &input[..16], max_count, max_hash).unwrap();
+        let mut stealing = [0u8; 16];
+        stealing[0] = input[16];
+        stealing[1..].copy_from_slice(&block0_ctx[1..]);
+        assert_eq!(stealing, key);
     }
 }

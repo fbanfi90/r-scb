@@ -62,8 +62,8 @@ cargo run --release -- dec 4 4 key data.enc_4_4  # writes data.enc_4_4.dec, same
 - **Correctness:** SCB is lossy when `max_hash` is small. Two different
   blocks can share a truncated hash, or a new block can look like a repeat
   marker. Then decryption returns the wrong block, and `enc+` shows it as
-  `ERRORS`. `r_scb::roundtrip_is_lossless` predicts this exactly; see
-  [src/oracle.rs](src/oracle.rs) for both failure modes.
+  `ERRORS`. `r_scb::roundtrip_is_lossless` tells you when decryption is guaranteed exact; see
+  [src/oracle.rs](src/oracle.rs) for the failure conditions.
   By the birthday bound, collisions become likely once the input has around
   `2^(4 * max_hash)` distinct blocks. That is about 65,000 blocks (1 MB) for
   `max_hash = 4`, and about 4 billion for `max_hash = 8`.
@@ -128,7 +128,7 @@ The [fuzz/](fuzz/) directory holds two [cargo-fuzz](https://github.com/rust-fuzz
 
 | Target      | What it checks                                                                 |
 |-------------|--------------------------------------------------------------------------------|
-| `roundtrip` | No panics for any parameters, invalid parameters are rejected, the length is preserved, and `decrypt(encrypt(x)) == x` exactly when the oracle predicts it |
+| `roundtrip` | No panics for any parameters, invalid parameters are rejected, the length is preserved, and `decrypt(encrypt(x)) == x` whenever the oracle guarantees it |
 | `decrypt`   | Decrypting arbitrary bytes never panics and preserves the length               |
 
 Both read their input as `[max_count, max_hash, key (16 bytes), data...]`.
@@ -165,7 +165,7 @@ are ignored by the root `.gitignore`.
 
 ```text
 src/scb.rs      SCB mode: block helpers, encrypt, decrypt, tests
-src/oracle.rs   roundtrip_is_lossless: predicts when decryption is exact
+src/oracle.rs   roundtrip_is_lossless: tells when decryption is guaranteed exact
 src/lib.rs      library crate `r_scb` (used by the CLI and the fuzz targets)
 src/main.rs     command-line tool
 fuzz/           cargo-fuzz targets

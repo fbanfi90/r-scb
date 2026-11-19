@@ -6,9 +6,12 @@
 //! - nothing panics, whatever the parameters;
 //! - parameters are accepted exactly when both are <= `MAX_PARAM`;
 //! - ciphertext has the same length as the plaintext;
-//! - the roundtrip is lossless exactly when the oracle says it should be.
+//! - the roundtrip is exact whenever the oracle guarantees it.
 //!   SCB is lossy by design for small `max_hash` (see `src/oracle.rs`), so
-//!   asserting `decrypt(encrypt(x)) == x` unconditionally is wrong.
+//!   asserting `decrypt(encrypt(x)) == x` unconditionally is wrong. The
+//!   reverse ("oracle says lossy, so it must fail") isn't asserted either: a
+//!   lossy-looking roundtrip can come out right by coincidence, and libFuzzer
+//!   is good at building such coincidences.
 #![no_main]
 use libfuzzer_sys::fuzz_target;
 use r_scb::scb::MAX_PARAM;
@@ -35,10 +38,11 @@ fuzz_target!(|data: &[u8]| {
     let dec = r_scb::decrypt(&key, &enc, max_count, max_hash).expect("decrypt failed");
     assert_eq!(dec.len(), input.len());
 
-    let expected = r_scb::roundtrip_is_lossless(&key, input, max_count, max_hash).unwrap();
-    assert_eq!(
-        dec == input,
-        expected,
-        "oracle predicted lossless = {expected}, max_count = {max_count}, max_hash = {max_hash}"
-    );
+    let guaranteed = r_scb::roundtrip_is_lossless(&key, input, max_count, max_hash).unwrap();
+    if guaranteed {
+        assert_eq!(
+            dec, input,
+            "oracle guaranteed a lossless roundtrip, max_count = {max_count}, max_hash = {max_hash}"
+        );
+    }
 });

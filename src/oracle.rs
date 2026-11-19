@@ -2,9 +2,9 @@
 //!
 //! SCB is lossy by design: it identifies repeated plaintext blocks by a
 //! hash truncated to `max_hash` bytes, so with small parameters decryption
-//! can return the wrong block. This module replays the encryption-side
-//! bookkeeping (without any AES) and reports whether one of the two failure
-//! modes occurs:
+//! can return the wrong block. This module replays the hash bookkeeping of
+//! the encryptor and of the decryptor, and reports whether one of these
+//! failure conditions occurs:
 //!
 //! 1. **Hash collision**: two *different* plaintext blocks share the same
 //!    truncated hash. The encryptor treats the second as a repeat of the
@@ -16,21 +16,40 @@
 //!    substitutes that earlier block. When `max_count + max_hash == 16` the
 //!    zero-prefix check is empty, so this happens with probability roughly
 //!    `blocks_seen / 256^max_hash` per new block.
+//! 3. **Repeat before its original**: with ciphertext stealing, the
+//!    decryptor sees the last two blocks in swapped order. If the stealing
+//!    block is a repeat of the last full block, the decryptor meets the
+//!    repeat before the original and can't resolve it.
 //!
 //! A repeat counter that wraps (more than `256^max_count` repeats of one
 //! block) does **not** break decryption; it only makes ciphertext blocks
 //! repeat, which is a security issue, not a correctness one.
+//!
+//! # One-directional guarantee
+//!
+//! If no condition occurs, decryption is **guaranteed** to be exact. If one
+//! does, decryption is almost always wrong, but it can come out right by
+//! coincidence. For example, a misread repeat marker can happen to decode to
+//! the right bytes. Such coincidences are astronomically unlikely for real
+//! data, but a fuzzer can construct them (see
+//! `test_fuzz_crash_lossy_prediction_can_still_roundtrip` in [`crate::scb`]).
+//! Predicting them exactly would mean re-implementing the decryptor, so the
+//! fuzz target only asserts the guaranteed direction.
 
 use crate::scb::{block_hash, bytes_to_int, encrypt};
 use std::collections::HashMap;
 
-/// Returns `Some(true)` if decrypting the ciphertext of `input` is expected
-/// to give back `input` exactly, `Some(false)` if one of the failure modes
-/// described in the module docs occurs, and `None` if the parameters are
-/// rejected by [`encrypt`].
+/// Predicts whether decrypting the ciphertext of `input` gives back `input`.
 ///
-/// The fuzz target `roundtrip` and the test `test_oracle_predicts_roundtrip`
-/// check that this prediction matches the real roundtrip exactly.
+/// - `Some(true)`: guaranteed. Decryption returns `input` exactly.
+/// - `Some(false)`: one of the failure conditions in the
+///   [module docs](self) occurs. Decryption is almost certainly wrong, but
+///   can come out right by coincidence.
+/// - `None`: the parameters or input are rejected by [`encrypt`].
+///
+/// The fuzz target `roundtrip` checks that `Some(true)` always holds. The
+/// test `test_oracle_predicts_roundtrip` also checks that `Some(false)` is
+/// nearly always right, so the oracle can't pass by always saying "lossy".
 ///
 /// # Example
 ///
